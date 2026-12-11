@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tokenless Ledger — which pre-token protocols are worth farming next</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="masthead">
+  <div class="brand">
+    <div class="brand-mark">TL</div>
+    <div>
+      <h1>Tokenless Ledger</h1>
+      <p class="tagline">Which protocols still have no token, what a launch would be worth, and whether farming one pays.</p>
+    </div>
+  </div>
+  <div class="integrity" id="integrity" aria-label="Ledger integrity"></div>
+</header>
+
+<main>
+  <section id="cover" class="cover" aria-label="Evidence cover"></section>
+
+  <section class="controls" aria-label="Board controls">
+    <label>Search <input id="search" type="search" placeholder="protocol, category, chain"></label>
+    <label>Category <select id="category"></select></label>
+    <label>Verdict
+      <select id="verdict">
+        <option value="">All verdicts</option>
+        <option value="Farm">Farm</option>
+        <option value="Marginal">Marginal</option>
+        <option value="Skip">Skip</option>
+      </select>
+    </label>
+    <label class="check"><input id="watchlistOnly" type="checkbox"> Watchlist only (40)</label>
+    <label>Sort
+      <select id="sort">
+        <option value="rank">Rank (implied value)</option>
+        <option value="odds">Launch odds</option>
+        <option value="tvl">TVL</option>
+        <option value="netPerHour">Farm net / hour</option>
+        <option value="age">Age without a token</option>
+      </select>
+    </label>
+    <div class="sliders">
+      <label>Capital <span id="capitalOut"></span>
+        <input id="capital" type="range" min="1000" max="50000" step="1000" value="10000"></label>
+      <label>Drop share <span id="dropOut"></span>
+        <input id="dropShare" type="range" min="1" max="20" step="0.5" value="5"></label>
+      <label>Horizon <span id="monthsOut"></span>
+        <input id="months" type="range" min="1" max="12" step="1" value="6"></label>
+    </div>
+    <p class="controls-note" id="controlsNote"></p>
+  </section>
+
+  <section class="board-wrap" aria-label="Ranked board">
+    <table class="board" id="board">
+      <thead>
+        <tr>
+          <th>Rank</th><th>Protocol</th><th>TVL</th><th>7d</th><th>Age</th>
+          <th>Launch odds</th><th>If launched</th><th>Implied value</th><th>Farm verdict</th>
+        </tr>
+      </thead>
+      <tbody id="boardBody"></tbody>
+    </table>
+    <p class="board-foot" id="boardFoot"></p>
+  </section>
+
+  <section id="detail" class="detail" aria-label="Protocol detail"></section>
+  <section id="ledger" class="ledger" aria-label="The 758-protocol ledger"></section>
+  <section id="method" class="method" aria-label="Method and terms court"></section>
+</main>
+
+<footer>
+  <p id="footNote"></p>
+</footer>
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

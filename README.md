@@ -1,0 +1,63 @@
+# Tokenless Ledger — a token launch radar
+
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/ardikusuma25/mf-token-radar-4/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/ardikusuma25/mf-token-radar-4/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+
+An entry for the make.fun **Token Radar** bounty. It reads the sealed
+snapshot of 758 protocols and answers three questions separately: which
+protocols still have no token, what a launch would be worth, and whether
+farming one pays for a farmer's hours. The largest implied launch is not
+the best farm — size dilutes a farmer's pro-rata share — and the board
+prices both so the gap is visible.
+
+**The ledger.** Every protocol lands in exactly one lane:
+198 ranked pre-token (watchlist 40/40 covered) + 416 whose token already
+trades (a symbol, a CoinGecko id, or a positive market cap — any one
+counts) + 144 tokenless derivatives set aside with written reasons
+(bridges, liquid staking, exchanges, versioned redeployments, wrapped
+products). 198 + 416 + 144 = 758.
+
+**The model**, fitted from the snapshot at runtime, nothing hardcoded
+per protocol:
+
+- **If-launch value**: Huber log-log size curve on the 92 priced
+  non-derivative peers, log10(mcap) on log10(TVL) plus clamped 7-day
+  change. Slope about 0.43 — value grows slower than TVL.
+- **Launch odds**: logistic regression on the 383 dated non-derivative
+  peers (age, log age, log TVL, 7-day change, chain count, category
+  group). Blind AUC 0.768, walk-forward AUC 0.687.
+- **Implied value** = if-launch value x launch odds, with a P25-P75 band
+  from blind-fold residuals and a bootstrap rank range from 240 refits.
+- **Terms court**: every term had to improve two blind tests (five-fold
+  and walk-forward). Age and category in the value model, and shuffled
+  placebos, were rejected and are printed as rejected.
+- **Farm verdicts**: expected drop (drop share of if-launch value,
+  odds-weighted, pro-rata against the active-farmer quarter of TVL)
+  minus plan gas and T-bill carry, per hour of the plan's stated time.
+  Eight costed steps per protocol, written for its category and chain.
+  Dashboard sliders re-price all 198 verdicts live.
+- **Self-check**: the dashboard re-fits both models in the browser from
+  the peer rows embedded in `data.js` and verifies the board checksum
+  in its masthead.
+
+## Running it
+
+Node 22, standard library only, no network:
+
+```
+mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json>
+```
+
+Writes `board.json`, `data.js`, `dashboard/`, `screenshots/` and
+`dossier.json` into the output directory. Two runs write identical bytes.
+
+## Layout
+
+- `main.ts` — entry point; reads the snapshot, writes every output.
+- `lib/model.ts` — lanes, fits, terms court, bootstrap, farm plans.
+- `dashboard/` — the static page (index.html, app.css, app.js, notes.md).
+- `screenshots/` — cover, board, detail and filtered views.
+- `vendor/makefun-board.ts` — the kit's dossier library, copied as-is.
+
+MIT licensed; see LICENSE.
