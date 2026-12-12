@@ -156,6 +156,13 @@ table.board { width: 100%; border-collapse: collapse; background: var(--paper-2)
 .lane.ranked { border-top: 5px solid var(--green); }
 .lane.traded { border-top: 5px solid var(--navy); }
 .lane.aside { border-top: 5px solid var(--red); }
+.compare { padding: 6px 0 4px; }
+.compare:empty { padding: 0; }
+.compare-table th, .compare-table td { padding: 6px 10px; }
+button { font: inherit; font-size: 13px; padding: 4px 12px; border: 1px solid var(--navy);
+  border-radius: 999px; background: var(--paper-2); color: var(--navy); cursor: pointer; }
+button:hover { background: var(--navy); color: var(--paper); }
+.evidence tr[data-slug] { cursor: pointer; }
 .court td.kept { color: var(--green); font-weight: 700; }
 .court td.rejected { color: var(--red); }
 .method p, .ledger p { max-width: 900px; }

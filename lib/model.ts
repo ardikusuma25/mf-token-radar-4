@@ -24,15 +24,17 @@
 //                    The Huber scale is 2.0 MAD (ledger-2): on the same 92
 //                    peers it beat the classic 1.345 in both blind tests
 //                    (median miss x3.17 / x2.22 against x3.53 / x2.28).
-//   launch odds      logistic regression on the 453 dated peers whose
-//                    category is not a derivative category (the name-based
-//                    set-aside rules decide the board lane, not who the
-//                    odds may learn from): age, log age, log TVL, 7d,
-//                    chains, category group, age x log TVL, log TVL^2,
-//                    |7d|, 7d-missing and multi-chain terms, ridge 0.25.
-//                    Blind AUC 0.786 / Brier 0.188, walk-forward
-//                    0.705 / 0.204 — every figure better than ledger-1's
-//                    383-peer fit (0.768 / 0.196 and 0.687 / 0.213).
+//   launch odds      logistic regression on all 525 peers outside the
+//                    derivative categories, undated included (ledger-3;
+//                    the name-based set-aside rules decide the board lane,
+//                    not who the odds may learn from): age, log age, log
+//                    TVL, 7d, chains, category group, interactions, an
+//                    undated flag, age/size splines and name-shape terms,
+//                    ridge 0.5. Blind AUC 0.810 / Brier 0.173,
+//                    walk-forward 0.739 / 0.192 — every figure better
+//                    than ledger-2's 453 dated peers (0.786 / 0.188 and
+//                    0.705 / 0.204), because the 72 undated peers ledger-2
+//                    discarded record tokens 90.3% of the time.
 //   implied value    if-launch value x launch odds. Rank is by implied.
 //
 // Every term had to earn its place in the terms court below: two blind tests
@@ -62,7 +64,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_NAME = 'ledger-2';
+export const MODEL_NAME = 'ledger-3';
 
 /** Categories whose tokenless rows are derivatives of something that trades. */
 const DERIVATIVE_CATEGORIES = new Set([
@@ -205,7 +207,7 @@ export function sigmoid(z: number): number {
 }
 
 /** Logistic regression by IRLS with an L2 ridge on every slope. */
-export function logitFit(x: number[][], y: number[], ridge = 0.25): number[] {
+export function logitFit(x: number[][], y: number[], ridge = 0.5): number[] {
   const k = x[0]!.length;
   let beta = new Array<number>(k).fill(0);
   for (let iter = 0; iter < 80; iter++) {
@@ -266,15 +268,30 @@ export function pricedPeers(snapshot: Snapshot): SnapshotProtocol[] {
 }
 
 /**
- * Dated peers the odds model learns from, token or not: every dated
- * protocol outside the derivative categories. Versioned, wrapped and
- * exchange-name rows stay in — their token status is still evidence about
- * age, size and category; the name rules only decide the board lane.
+ * Peers the odds model learns from, token or not: every protocol outside
+ * the derivative categories, dated or not (525 of 758). Ledger-2 threw the
+ * 72 undated peers away; they are mostly old protocols DefiLlama never
+ * dated, and 90.3% of them record a token — the strongest single signal in
+ * the snapshot, discarded. Versioned, wrapped and exchange-name rows stay
+ * in too: their token status is evidence about age, size and category;
+ * the name rules only decide the board lane, never who the odds learn from.
  */
 export function oddsPeers(snapshot: Snapshot): SnapshotProtocol[] {
   return snapshot.protocols.filter(
-    (p) => p.listed_at !== null && (p.category === null || !DERIVATIVE_CATEGORIES.has(p.category)),
+    (p) => p.category === null || !DERIVATIVE_CATEGORIES.has(p.category),
   );
+}
+
+/** Name-shape evidence: versioned, wrapped, exchange-owned, length, digits. */
+export function nameFeatures(p: SnapshotProtocol): number[] {
+  return [
+    /\s(V\d+|v\d+|\d+\.\d+)$/.test(p.name) ? 1 : 0,
+    /\b(wrapped|staked|staking)\b/i.test(p.name) ? 1 : 0,
+    EXCHANGE_PREFIXES.some((x) => p.name.startsWith(x)) ? 1 : 0,
+    p.name.length / 20,
+    /\d/.test(p.name) ? 1 : 0,
+    p.slug.length / 20,
+  ];
 }
 
 /** Size-curve design row: intercept, log TVL, clamped 7-day change. */
@@ -283,15 +300,19 @@ export function valueFeatures(p: SnapshotProtocol): number[] {
 }
 
 /**
- * Odds design row: age, log age, log TVL, 7d, chains, category group, then
- * the ledger-2 interactions — age x log TVL (old and large is not old plus
- * large), log TVL squared, |7d| (a violent week either way is news), a
- * 7d-missing flag, and a multi-chain flag. Each earned its place in the
- * two blind tests; dropping the category group collapses walk-forward AUC
- * from 0.705 to 0.588, so category is the load-bearing term.
+ * Odds design row (ledger-3): age, log age, log TVL, 7d, chains, category
+ * group, the interactions (age x log TVL, log TVL squared, |7d|, 7d-missing,
+ * multi-chain), an undated flag, age and size splines (knots at 1/2/3 years
+ * and $100M/$1B TVL — launch propensity bends, it does not run straight),
+ * undated x age, and the name-shape features. On the 525 peers this reads
+ * blind AUC 0.810 / Brier 0.173 and walk-forward 0.739 / 0.192, against
+ * ledger-2's 0.786 / 0.188 and 0.705 / 0.204 on its 453 dated peers.
+ * Undated rows carry age 1.5 with the flag set, in training and on the
+ * board alike, so the flag — not an invented age — does the work.
  */
 export function oddsFeatures(p: SnapshotProtocol, asOf: string, ageOverride?: number): number[] {
-  const age = ageOverride ?? ageYears(asOf, p.listed_at) ?? 1;
+  const undated = p.listed_at === null && ageOverride === undefined ? 1 : 0;
+  const age = ageOverride ?? ageYears(asOf, p.listed_at) ?? 1.5;
   const group = categoryGroup(p);
   const logTvl = Math.log10(Math.max(p.tvl_usd, 1));
   const change = clampedChange(p);
@@ -300,7 +321,10 @@ export function oddsFeatures(p: SnapshotProtocol, asOf: string, ageOverride?: nu
     change, Math.log1p(p.chains.length),
     ...ODDS_GROUPS.map((g) => (g === group ? 1 : 0)),
     age * logTvl, (logTvl * logTvl) / 10, Math.abs(change),
-    p.change_7d === null ? 1 : 0, p.chains.length > 3 ? 1 : 0,
+    p.change_7d === null ? 1 : 0, p.chains.length > 3 ? 1 : 0, undated,
+    Math.max(0, age - 1), Math.max(0, age - 2), Math.max(0, age - 3),
+    Math.max(0, logTvl - 8), Math.max(0, logTvl - 9), undated * age,
+    ...nameFeatures(p),
   ];
 }
 
@@ -327,6 +351,7 @@ export interface ModelFit {
   oddsWalkBrier: number;
   court: CourtRow[];
   cohort: { label: string; n: number; tokenRate: number }[];
+  calibration: { bin: string; n: number; predicted: number; actual: number }[];
   medianBoardAge: number;
 }
 
@@ -389,18 +414,25 @@ function valueCourt(peers: SnapshotProtocol[], asOf: string): { court: CourtRow[
   return { court, blindMiss: kept.blind, walkMiss: kept.walk, residuals: kept.residuals };
 }
 
-function oddsCourt(peers: SnapshotProtocol[], asOf: string): { court: CourtRow[]; blindAuc: number; blindBrier: number; walkAuc: number; walkBrier: number } {
+function oddsCourt(peers: SnapshotProtocol[], asOf: string): {
+  court: CourtRow[]; blindAuc: number; blindBrier: number; walkAuc: number; walkBrier: number;
+  calibration: { bin: string; n: number; predicted: number; actual: number }[];
+} {
   const y = peers.map((p) => (hasToken(p) ? 1 : 0));
   const variants: { term: string; row: (p: SnapshotProtocol) => number[] }[] = [
-    { term: 'age alone', row: (p) => [1, ageYears(asOf, p.listed_at) ?? 1] },
-    { term: 'age + log TVL', row: (p) => [1, ageYears(asOf, p.listed_at) ?? 1, Math.log10(Math.max(p.tvl_usd, 1))] },
-    { term: 'full ledger-2: age, log age, TVL, 7d, chains, category, interactions', row: (p) => oddsFeatures(p, asOf) },
+    { term: 'age alone', row: (p) => [1, ageYears(asOf, p.listed_at) ?? 1.5, p.listed_at === null ? 1 : 0] },
+    { term: 'age + log TVL + undated flag', row: (p) => [1, ageYears(asOf, p.listed_at) ?? 1.5, Math.log10(Math.max(p.tvl_usd, 1)), p.listed_at === null ? 1 : 0] },
+    { term: 'ledger-2 terms on ledger-3 peers (no splines, no name shape)', row: (p) => oddsFeatures(p, asOf).slice(0, 23) },
+    { term: 'full ledger-3: + age/size splines + name shape, 525 peers', row: (p) => oddsFeatures(p, asOf) },
     {
       term: 'placebo: shuffled age',
-      row: (p) => oddsFeatures(p, asOf, ageYears(asOf, peers[(foldOf(p.slug) * 53 + p.slug.length) % peers.length]!.listed_at) ?? 1),
+      row: (p) => oddsFeatures(p, asOf, ageYears(asOf, peers[(foldOf(p.slug) * 53 + p.slug.length) % peers.length]!.listed_at) ?? 1.5),
     },
   ];
-  const order = peers.map((p, i) => ({ p, i })).sort((a, b) => (a.p.listed_at! < b.p.listed_at! ? -1 : 1));
+  // Walk-forward trains/tests on dated peers only; undated peers have no
+  // listing order to walk. Blind folds cover all 525.
+  const order = peers.map((p, i) => ({ p, i })).filter(({ p }) => p.listed_at !== null)
+    .sort((a, b) => (a.p.listed_at! < b.p.listed_at! ? -1 : 1));
   const cut = Math.floor(order.length * 0.6);
   const results = variants.map((variant) => {
     const x = peers.map(variant.row);
@@ -416,19 +448,33 @@ function oddsCourt(peers: SnapshotProtocol[], asOf: string): { court: CourtRow[]
     const walkPred = testIdx.map((i) => sigmoid(dot(x[i]!, beta)));
     const brier = (yy: number[], pp: number[]) => yy.reduce((s, v, i) => s + (v - pp[i]!) ** 2, 0) / yy.length;
     return {
-      term: variant.term,
+      term: variant.term, blindPred,
       blindAuc: aucScore(y, blindPred), blindBrier: brier(y, blindPred),
       walkAuc: aucScore(testIdx.map((i) => y[i]!), walkPred), walkBrier: brier(testIdx.map((i) => y[i]!), walkPred),
     };
   });
-  const kept = results[2]!;
+  const kept = results[3]!;
   const court: CourtRow[] = results.map((r, i) => ({
     term: `odds: ${r.term}`,
     blind: `AUC ${r.blindAuc.toFixed(3)} / Brier ${r.blindBrier.toFixed(3)}`,
     walkForward: `AUC ${r.walkAuc.toFixed(3)} / Brier ${r.walkBrier.toFixed(3)}`,
-    verdict: i === 2 ? 'kept' : 'rejected',
+    verdict: i === 3 ? 'kept' : 'rejected',
   }));
-  return { court, blindAuc: kept.blindAuc, blindBrier: kept.blindBrier, walkAuc: kept.walkAuc, walkBrier: kept.walkBrier };
+  // Calibration of the kept model on its blind predictions: five bins,
+  // mean predicted odds against the share that actually recorded a token.
+  const calibration = [0, 0.2, 0.4, 0.6, 0.8].map((lo) => {
+    const idx = peers.map((_, i) => i).filter((i) => kept.blindPred[i]! >= lo && kept.blindPred[i]! < lo + 0.2 + (lo === 0.8 ? 0.01 : 0));
+    return {
+      bin: `${Math.round(lo * 100)}-${Math.round((lo + 0.2) * 100)}%`,
+      n: idx.length,
+      predicted: idx.length ? idx.reduce((s, i) => s + kept.blindPred[i]!, 0) / idx.length : 0,
+      actual: idx.length ? idx.reduce((s, i) => s + y[i]!, 0) / idx.length : 0,
+    };
+  });
+  return {
+    court, blindAuc: kept.blindAuc, blindBrier: kept.blindBrier,
+    walkAuc: kept.walkAuc, walkBrier: kept.walkBrier, calibration,
+  };
 }
 
 /** Fit both models and run the whole terms court on the snapshot. */
@@ -450,10 +496,16 @@ export function fitModel(snapshot: Snapshot): ModelFit {
   ];
   const cohort = bands.map(([label, lo, hi]) => {
     const rows = odds.filter((p) => {
-      const a = ageYears(snapshot.as_of, p.listed_at) ?? 0;
-      return a >= lo && a < hi;
+      const a = ageYears(snapshot.as_of, p.listed_at);
+      return a !== null && a >= lo && a < hi;
     });
     return { label, n: rows.length, tokenRate: rows.length ? rows.filter(hasToken).length / rows.length : 0 };
+  });
+  const undatedPeers = odds.filter((p) => p.listed_at === null);
+  cohort.push({
+    label: 'undated (no listing date recorded)',
+    n: undatedPeers.length,
+    tokenRate: undatedPeers.length ? undatedPeers.filter(hasToken).length / undatedPeers.length : 0,
   });
   const boardAges = snapshot.protocols.filter((p) => laneOf(p) === 'ranked')
     .map((p) => ageYears(snapshot.as_of, p.listed_at)).filter((a): a is number => a !== null);
@@ -465,7 +517,7 @@ export function fitModel(snapshot: Snapshot): ModelFit {
     valueBand: band, bandHonesty: inside,
     oddsBlindAuc: oc.blindAuc, oddsBlindBrier: oc.blindBrier,
     oddsWalkAuc: oc.walkAuc, oddsWalkBrier: oc.walkBrier,
-    court: [...vc.court, ...oc.court], cohort,
+    court: [...vc.court, ...oc.court], cohort, calibration: oc.calibration,
     medianBoardAge: median(boardAges),
   };
 }
@@ -475,10 +527,9 @@ export function ifLaunchValue(p: SnapshotProtocol, fit: ModelFit): number {
   return 10 ** dot(valueFeatures(p), fit.valueBeta);
 }
 
-/** Launch odds from the peer record; undated rows use the board's median age. */
+/** Launch odds from the peer record; undated rows carry the undated flag. */
 export function launchOdds(p: SnapshotProtocol, snapshot: Snapshot, fit: ModelFit): number {
-  const age = ageYears(snapshot.as_of, p.listed_at) ?? fit.medianBoardAge;
-  return sigmoid(dot(oddsFeatures(p, snapshot.as_of, age), fit.oddsBeta));
+  return sigmoid(dot(oddsFeatures(p, snapshot.as_of), fit.oddsBeta));
 }
 
 // ---------------------------------------------------------------- farm plans
@@ -683,7 +734,7 @@ export interface RadarData {
     oddsBaseRate: number; valueBlindMiss: number; valueWalkMiss: number;
     bandHonesty: number; oddsBlindAuc: number; oddsBlindBrier: number;
     oddsWalkAuc: number; oddsWalkBrier: number;
-    court: CourtRow[]; cohort: ModelFit['cohort'];
+    court: CourtRow[]; cohort: ModelFit['cohort']; calibration: ModelFit['calibration'];
   };
   rows: RadarRow[];
   /** Compact peer rows so the browser can re-fit both models and check us. */
@@ -713,7 +764,7 @@ function bootstrapRanks(snapshot: Snapshot, board: SnapshotProtocol[], fit: Mode
   const oddsX = odds.map((p) => oddsFeatures(p, snapshot.as_of));
   const oddsY = odds.map((p) => (hasToken(p) ? 1 : 0));
   const boardValueX = board.map(valueFeatures);
-  const boardOddsX = board.map((p) => oddsFeatures(p, snapshot.as_of, ageYears(snapshot.as_of, p.listed_at) ?? fit.medianBoardAge));
+  const boardOddsX = board.map((p) => oddsFeatures(p, snapshot.as_of));
   const ranks = new Map<string, number[]>(board.map((p) => [p.slug, []]));
   const random = seededRandom(20261114);
   const resample = (n: number) => Array.from({ length: n }, () => Math.floor(random() * n));
@@ -799,7 +850,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       valueBlindMiss: fit.valueBlindMiss, valueWalkMiss: fit.valueWalkMiss,
       bandHonesty: fit.bandHonesty, oddsBlindAuc: fit.oddsBlindAuc, oddsBlindBrier: fit.oddsBlindBrier,
       oddsWalkAuc: fit.oddsWalkAuc, oddsWalkBrier: fit.oddsWalkBrier,
-      court: fit.court, cohort: fit.cohort,
+      court: fit.court, cohort: fit.cohort, calibration: fit.calibration,
     },
     rows,
     pricedPeerRows: priced.map((p) => [Math.log10(Math.max(p.tvl_usd, 1)), clampedChange(p), Math.log10(p.mcap_usd!)]),

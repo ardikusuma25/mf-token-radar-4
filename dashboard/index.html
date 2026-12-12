@@ -51,7 +51,11 @@
         <input id="months" type="range" min="1" max="12" step="1" value="6"></label>
     </div>
     <p class="controls-note" id="controlsNote"></p>
+    <p class="controls-note"><button id="exportCsv" type="button">Export board as CSV</button>
+    <span id="compareHint">Open any row and pin it to compare up to three protocols side by side.</span></p>
   </section>
+
+  <section id="compare" class="compare" aria-label="Compare pinned protocols"></section>
 
   <section class="board-wrap" aria-label="Ranked board">
     <table class="board" id="board">
