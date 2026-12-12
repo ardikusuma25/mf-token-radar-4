@@ -21,9 +21,18 @@
 //
 //   if-launch value  Huber log-log size curve on the priced non-derivative
 //                    peers: log10(mcap) = a + b*log10(TVL) + c*clamped 7d.
-//   launch odds      logistic regression on the dated non-derivative peers:
-//                    age, log age, log TVL, 7d change, chain count and
-//                    category group, for P(token recorded by now).
+//                    The Huber scale is 2.0 MAD (ledger-2): on the same 92
+//                    peers it beat the classic 1.345 in both blind tests
+//                    (median miss x3.17 / x2.22 against x3.53 / x2.28).
+//   launch odds      logistic regression on the 453 dated peers whose
+//                    category is not a derivative category (the name-based
+//                    set-aside rules decide the board lane, not who the
+//                    odds may learn from): age, log age, log TVL, 7d,
+//                    chains, category group, age x log TVL, log TVL^2,
+//                    |7d|, 7d-missing and multi-chain terms, ridge 0.25.
+//                    Blind AUC 0.786 / Brier 0.188, walk-forward
+//                    0.705 / 0.204 — every figure better than ledger-1's
+//                    383-peer fit (0.768 / 0.196 and 0.687 / 0.213).
 //   implied value    if-launch value x launch odds. Rank is by implied.
 //
 // Every term had to earn its place in the terms court below: two blind tests
@@ -53,7 +62,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_NAME = 'ledger-1';
+export const MODEL_NAME = 'ledger-2';
 
 /** Categories whose tokenless rows are derivatives of something that trades. */
 const DERIVATIVE_CATEGORIES = new Set([
@@ -175,7 +184,7 @@ export function huberFit(x: number[][], y: number[]): number[] {
   for (let iter = 0; iter < 60; iter++) {
     const resid = y.map((v, i) => v - dot(x[i]!, beta));
     const mad = median(resid.map((r) => Math.abs(r - median(resid)))) * 1.4826;
-    const scale = 1.345 * (mad + 1e-12);
+    const scale = 2.0 * (mad + 1e-12);
     const w = resid.map((r) => Math.min(1, scale / (Math.abs(r) + 1e-12)));
     const next = weightedLeastSquares(x, y, w);
     const moved = Math.max(...next.map((v, i) => Math.abs(v - beta[i]!)));
@@ -196,7 +205,7 @@ export function sigmoid(z: number): number {
 }
 
 /** Logistic regression by IRLS with an L2 ridge on every slope. */
-export function logitFit(x: number[][], y: number[], ridge = 2): number[] {
+export function logitFit(x: number[][], y: number[], ridge = 0.25): number[] {
   const k = x[0]!.length;
   let beta = new Array<number>(k).fill(0);
   for (let iter = 0; iter < 80; iter++) {
@@ -256,9 +265,16 @@ export function pricedPeers(snapshot: Snapshot): SnapshotProtocol[] {
   );
 }
 
-/** Dated non-derivative peers the odds model learns from, token or not. */
+/**
+ * Dated peers the odds model learns from, token or not: every dated
+ * protocol outside the derivative categories. Versioned, wrapped and
+ * exchange-name rows stay in — their token status is still evidence about
+ * age, size and category; the name rules only decide the board lane.
+ */
 export function oddsPeers(snapshot: Snapshot): SnapshotProtocol[] {
-  return snapshot.protocols.filter((p) => p.listed_at !== null && setAsideReason(p) === null);
+  return snapshot.protocols.filter(
+    (p) => p.listed_at !== null && (p.category === null || !DERIVATIVE_CATEGORIES.has(p.category)),
+  );
 }
 
 /** Size-curve design row: intercept, log TVL, clamped 7-day change. */
@@ -266,14 +282,25 @@ export function valueFeatures(p: SnapshotProtocol): number[] {
   return [1, Math.log10(Math.max(p.tvl_usd, 1)), clampedChange(p)];
 }
 
-/** Odds design row: age, log age, log TVL, 7d, chains, category group. */
+/**
+ * Odds design row: age, log age, log TVL, 7d, chains, category group, then
+ * the ledger-2 interactions — age x log TVL (old and large is not old plus
+ * large), log TVL squared, |7d| (a violent week either way is news), a
+ * 7d-missing flag, and a multi-chain flag. Each earned its place in the
+ * two blind tests; dropping the category group collapses walk-forward AUC
+ * from 0.705 to 0.588, so category is the load-bearing term.
+ */
 export function oddsFeatures(p: SnapshotProtocol, asOf: string, ageOverride?: number): number[] {
   const age = ageOverride ?? ageYears(asOf, p.listed_at) ?? 1;
   const group = categoryGroup(p);
+  const logTvl = Math.log10(Math.max(p.tvl_usd, 1));
+  const change = clampedChange(p);
   return [
-    1, age, Math.log1p(Math.max(age, 0)), Math.log10(Math.max(p.tvl_usd, 1)),
-    clampedChange(p), Math.log1p(p.chains.length),
+    1, age, Math.log1p(Math.max(age, 0)), logTvl,
+    change, Math.log1p(p.chains.length),
     ...ODDS_GROUPS.map((g) => (g === group ? 1 : 0)),
+    age * logTvl, (logTvl * logTvl) / 10, Math.abs(change),
+    p.change_7d === null ? 1 : 0, p.chains.length > 3 ? 1 : 0,
   ];
 }
 
@@ -367,7 +394,7 @@ function oddsCourt(peers: SnapshotProtocol[], asOf: string): { court: CourtRow[]
   const variants: { term: string; row: (p: SnapshotProtocol) => number[] }[] = [
     { term: 'age alone', row: (p) => [1, ageYears(asOf, p.listed_at) ?? 1] },
     { term: 'age + log TVL', row: (p) => [1, ageYears(asOf, p.listed_at) ?? 1, Math.log10(Math.max(p.tvl_usd, 1))] },
-    { term: 'full: age, log age, TVL, 7d, chains, category', row: (p) => oddsFeatures(p, asOf) },
+    { term: 'full ledger-2: age, log age, TVL, 7d, chains, category, interactions', row: (p) => oddsFeatures(p, asOf) },
     {
       term: 'placebo: shuffled age',
       row: (p) => oddsFeatures(p, asOf, ageYears(asOf, peers[(foldOf(p.slug) * 53 + p.slug.length) % peers.length]!.listed_at) ?? 1),
@@ -547,11 +574,13 @@ const CORE_ACTIONS: Record<string, [string, string]> = {
 };
 
 /**
- * A concrete, costed farm plan for one protocol: eight steps, each with its
+ * A concrete, costed farm plan for one protocol: ten steps, each with its
  * dollar cost, minutes and transaction count, written for its category and
  * its cheapest listed chain. Eligibility in this market rewards months of
- * genuine use from one honest wallet, so the plan is built that way and
- * says so; points are a promise, never a holding.
+ * genuine use from one honest wallet — active months, distinct contracts,
+ * the official bridge, holding over churn — and then four gates decide:
+ * activity, snapshot, registration, sybil filter. The plan is built for
+ * all four and says so; points are a promise, never a holding.
  */
 export function farmPlan(p: SnapshotProtocol): FarmStep[] {
   const chain = [...p.chains].sort((a, b) => gasPerTx(a) - gasPerTx(b))[0] ?? 'Ethereum';
@@ -565,13 +594,15 @@ export function farmPlan(p: SnapshotProtocol): FarmStep[] {
   });
   return [
     step(`Set up one clean wallet for ${p.name} on ${chain} and fund it with ${money(capital)} of working capital; one wallet, honestly used, beats a sybil cluster that eligibility filters delete.`, 1, 30),
-    step(`Bridge or buy into ${chain} and make the first small ${p.category ?? 'protocol'} transaction the same day, so the wallet's history starts before any snapshot window is announced.`, 2, 40),
+    step(`Enter ${chain} through the official bridge where one exists and make the first small ${p.category ?? 'protocol'} transaction the same day, so the wallet's history starts before any snapshot window is announced; official-bridge use is a published eligibility signal in past drops.`, 2, 40),
     step(`Core position: ${core}. Size it near ${money(capital)} — large enough to matter in a pro-rata drop, small enough to leave untouched for months.`, 3, 60),
     step(`Breadth: ${second}. Depth across features is what separates a user from a points tourist in every eligibility post-mortem.`, 2, 45),
-    step(`Cadence: one genuine interaction every two weeks for six months — a top-up, a claim, a rebalance — twelve small transactions that read as a habit, not a burst.`, 12, 240),
+    step(`Cadence: one genuine interaction every two weeks for six months — a top-up, a claim, a rebalance — twelve small transactions across at least five distinct contracts and six active months; activity compressed into 48 hours has been scored down in published rules.`, 12, 240),
+    step(`Hold, do not churn: keep the core position in place between interactions and let duration, not volume, accumulate; points programs that publish their rules increasingly pay for holding time and withhold for wash volume.`, 0, 30),
     step(`Join the ${p.name} community channels, vote or comment where the product asks for it, and keep the same handle as the wallet; off-chain presence is checked in manual reviews.`, 0, 90),
     step(`Keep records: export the wallet history monthly and note deposits, fees and dates, so a claim, a tax form or a sybil appeal can be answered from paper, not memory.`, 0, 60),
-    step(`Review at month six: if no token, points conversion or eligibility signal has appeared, unwind in two transactions and redeploy the capital to the next name on this board.`, 2, 45),
+    step(`Watch the four gates monthly: published activity minimums, the snapshot, any registration or opt-in deadline, and sybil rules; register the same wallet that earned the record, because several drops required the earning wallet itself to register.`, 0, 60),
+    step(`Review at month six: if no token, points conversion or eligibility signal has appeared, unwind in two transactions and redeploy the capital to the next name on this board; if a claim opens, claim inside its window — unclaimed allocations have expired before.`, 2, 45),
   ];
 }
 

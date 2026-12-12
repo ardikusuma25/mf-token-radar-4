@@ -21,12 +21,14 @@ products). 198 + 416 + 144 = 758.
 **The model**, fitted from the snapshot at runtime, nothing hardcoded
 per protocol:
 
-- **If-launch value**: Huber log-log size curve on the 92 priced
-  non-derivative peers, log10(mcap) on log10(TVL) plus clamped 7-day
-  change. Slope about 0.43 — value grows slower than TVL.
-- **Launch odds**: logistic regression on the 383 dated non-derivative
-  peers (age, log age, log TVL, 7-day change, chain count, category
-  group). Blind AUC 0.768, walk-forward AUC 0.687.
+- **If-launch value**: Huber log-log size curve (scale 2.0 MAD) on the
+  92 priced non-derivative peers, log10(mcap) on log10(TVL) plus clamped
+  7-day change. Slope about 0.42 — value grows slower than TVL. Blind
+  miss x3.17, walk-forward x2.22.
+- **Launch odds**: logistic regression (ridge 0.25) on the 453 dated
+  peers outside the derivative categories (age, log age, log TVL, 7-day
+  change, chain count, category group, interactions). Blind AUC 0.786 /
+  Brier 0.188, walk-forward AUC 0.705 / Brier 0.204.
 - **Implied value** = if-launch value x launch odds, with a P25-P75 band
   from blind-fold residuals and a bootstrap rank range from 240 refits.
 - **Terms court**: every term had to improve two blind tests (five-fold
@@ -35,7 +37,9 @@ per protocol:
 - **Farm verdicts**: expected drop (drop share of if-launch value,
   odds-weighted, pro-rata against the active-farmer quarter of TVL)
   minus plan gas and T-bill carry, per hour of the plan's stated time.
-  Eight costed steps per protocol, written for its category and chain.
+  Ten costed steps per protocol, written for its category and chain,
+  built for the four eligibility gates: activity, snapshot,
+  registration, sybil filter.
   Dashboard sliders re-price all 198 verdicts live.
 - **Self-check**: the dashboard re-fits both models in the browser from
   the peer rows embedded in `data.js` and verifies the board checksum

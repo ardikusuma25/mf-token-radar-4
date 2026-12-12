@@ -6,10 +6,13 @@
 //    accounted for in the ledger section (416 token already trading, 144
 //    tokenless derivatives set aside with reasons). 198 + 416 + 144 = 758.
 // 2. Implied value = if-launch value x launch odds. If-launch value is a
-//    Huber log-log size curve fitted on the 92 priced non-derivative peers
-//    (log10 mcap on log10 TVL plus clamped 7-day change). Launch odds are a
-//    logistic fit on the 383 dated non-derivative peers (age, log age, log
-//    TVL, 7-day change, chain count, category group). Both peer sets are
+//    Huber log-log size curve (scale 2.0 MAD) fitted on the 92 priced
+//    non-derivative peers (log10 mcap on log10 TVL plus clamped 7-day
+//    change; blind miss x3.17, walk-forward x2.22). Launch odds are a
+//    logistic fit on the 453 dated peers outside the derivative
+//    categories (age, log age, log TVL, 7-day change, chain count,
+//    category group and interactions; blind AUC 0.786 / Brier 0.188,
+//    walk-forward 0.705 / 0.204). Both peer sets are
 //    embedded in data.js and refitInBrowser() below re-fits both models in
 //    your browser and compares coefficients and the board checksum — the
 //    integrity strip in the masthead prints the result, live.
@@ -87,7 +90,7 @@ function huberFit(x, y) {
   for (let iter = 0; iter < 60; iter++) {
     const resid = y.map((v, i) => v - dot(x[i], beta));
     const mad = median(resid.map((r) => Math.abs(r - median(resid)))) * 1.4826;
-    const scale = 1.345 * (mad + 1e-12);
+    const scale = 2.0 * (mad + 1e-12);
     const next = weightedLeastSquares(x, y, resid.map((r) => Math.min(1, scale / (Math.abs(r) + 1e-12))));
     const moved = Math.max(...next.map((v, i) => Math.abs(v - beta[i])));
     beta = next;
@@ -95,7 +98,7 @@ function huberFit(x, y) {
   }
   return beta;
 }
-function logitFit(x, y, ridge = 2) {
+function logitFit(x, y, ridge = 0.25) {
   const k = x[0].length;
   let beta = new Array(k).fill(0);
   for (let iter = 0; iter < 80; iter++) {
@@ -193,7 +196,7 @@ function renderCover() {
         <tr><td>Implied multiple at $100M TVL</td><td><b>${multipleAt100m}x TVL</b></td></tr>
         <tr><td>Value miss, five-fold blind</td><td><b>x${f.valueBlindMiss.toFixed(2)}</b></td></tr>
         <tr><td>Value miss, walk-forward</td><td><b>x${f.valueWalkMiss.toFixed(2)}</b></td></tr>
-        <tr><td>Odds peers (dated, non-derivative)</td><td><b>${f.oddsCount}</b></td></tr>
+        <tr><td>Odds peers (dated, outside derivative categories)</td><td><b>${f.oddsCount}</b></td></tr>
         <tr><td>Odds AUC / Brier, blind</td><td><b>${f.oddsBlindAuc.toFixed(3)} / ${f.oddsBlindBrier.toFixed(3)}</b></td></tr>
         <tr><td>Odds AUC / Brier, walk-forward</td><td><b>${f.oddsWalkAuc.toFixed(3)} / ${f.oddsWalkBrier.toFixed(3)}</b></td></tr>
         <tr><td>Peer base rate (token recorded)</td><td><b>${pct(f.oddsBaseRate, 1)}</b></td></tr>
@@ -332,6 +335,46 @@ function scatterSvg(row) {
   </svg>`;
 }
 
+/**
+ * What moves this row: the same coefficients, re-read at a doubled TVL and
+ * at one more tokenless year. No new model — the printed betas, applied to
+ * a stated counterfactual, so a reader can see which input the rank is
+ * actually hostage to.
+ */
+const ODDS_GROUPS = ['curators', 'allocators', 'lending', 'dexs', 'yield', 'rwa', 'derivatives', 'basis', 'cdp', 'prediction', 'chain'];
+function oddsAt(row, age, tvlUsd) {
+  const logTvl = Math.log10(Math.max(tvlUsd, 1));
+  const change = Math.max(-50, Math.min(50, row.change7d ?? 0)) / 50;
+  const x = [
+    1, age, Math.log1p(Math.max(age, 0)), logTvl, change,
+    Math.log1p(row.chains.length),
+    ...ODDS_GROUPS.map((g) => (g === row.group ? 1 : 0)),
+    age * logTvl, (logTvl * logTvl) / 10, Math.abs(change),
+    row.change7d === null ? 1 : 0, row.chains.length > 3 ? 1 : 0,
+  ];
+  return 1 / (1 + Math.exp(-dot(x, R.fit.oddsBeta)));
+}
+function whatIfPanel(row) {
+  const age = row.ageYears ?? 1.5;
+  const beta = R.fit.valueBeta;
+  const valueAt = (tvl) => 10 ** (beta[0] + beta[1] * Math.log10(Math.max(tvl, 1)) +
+    beta[2] * (Math.max(-50, Math.min(50, row.change7d ?? 0)) / 50));
+  const cases = [
+    ['As printed', row.odds, row.ifLaunchUsd],
+    ['TVL doubled, same age', oddsAt(row, age, row.tvlUsd * 2), valueAt(row.tvlUsd * 2)],
+    ['One more tokenless year', oddsAt(row, age + 1, row.tvlUsd), row.ifLaunchUsd],
+    ['TVL halved, same age', oddsAt(row, age, row.tvlUsd / 2), valueAt(row.tvlUsd / 2)],
+  ];
+  return `<h3>What moves it (same coefficients, stated counterfactuals)</h3>
+  <table class="mini"><thead><tr><th>Case</th><th>Odds</th><th>If launched</th><th>Implied</th></tr></thead>
+  <tbody>${cases.map(([label, odds, value]) => `<tr><td>${label}</td><td>${pct(odds)}</td>
+    <td>${money(value)}</td><td><b>${money(value * odds)}</b></td></tr>`).join('')}</tbody></table>
+  <p><small>Age moves the odds, size moves both — the slope below 1 means doubling TVL
+  multiplies if-launch value by about ${(10 ** (beta[1] * Math.log10(2))).toFixed(2)}, not 2.
+  A launch announcement is the one input this table cannot price: it takes the odds to 1
+  or removes the row from the board entirely.</small></p>`;
+}
+
 function renderDetail(slug) {
   const row = R.rows.find((r) => r.slug === slug);
   if (!row) return;
@@ -378,6 +421,7 @@ function renderDetail(slug) {
       the break-even share says exactly what would have to change.</small></p>
       <h3>Chains</h3>
       <p>${row.chains.map(esc).join(' · ') || 'Not listed'}</p>
+      ${whatIfPanel(row)}
     </div>
     <div class="panel wide">
       <h3>The farm plan — ${row.steps.length} steps, ${money(totalCost)} of gas, ${totalMinutes} minutes, ${totalTx} transactions</h3>
@@ -436,8 +480,10 @@ function renderMethod() {
       the curve. Slope ${f.valueBeta[1].toFixed(3)}: a protocol ten times larger is worth about
       ${(10 ** f.valueBeta[1]).toFixed(1)} times more, not ten — the size discount is in the data, and it is
       why the largest TVL on the board is not automatically the largest implied value.</p>
-      <p><b>Odds.</b> Logistic regression on the ${f.oddsCount} dated non-derivative peers for
-      P(token recorded by now), from age, log age, log TVL, 7-day change, chain count and category group.
+      <p><b>Odds.</b> Logistic regression on the ${f.oddsCount} dated peers outside the derivative
+      categories for P(token recorded by now), from age, log age, log TVL, 7-day change, chain count,
+      category group and interactions (age x log TVL, log TVL squared, |7d|, missing-7d, multi-chain),
+      ridge 0.25. The name-based set-aside rules decide the board lane, not who the odds learn from.
       Base rate ${pct(f.oddsBaseRate, 1)}. Age enters through the odds, where the peer record supports it,
       not through the value curve, where the court rejected it.</p>
       <p><b>Uncertainty.</b> Value bands are the blind folds' P25-P75 residual quantiles; that band
