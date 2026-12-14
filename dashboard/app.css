@@ -63,6 +63,14 @@ footer { color: var(--ink-soft); font-size: 12.5px; padding-bottom: 34px; }
 .answer h2 { font-size: 30px; line-height: 1.18; margin: 8px 0 10px; }
 .answer p { margin: 0; color: #d9deea; }
 .answer .pick { color: #fff; font-weight: 700; }
+.receipt {
+  margin-top: 14px; padding: 10px 12px; border: 1px dashed rgba(255,255,255,.45);
+  border-radius: 8px; font-size: 13px; color: #e8ecf5; background: rgba(255,255,255,.06);
+}
+.receipt.light {
+  border-color: var(--amber); color: var(--ink); background: var(--amber-bg);
+  margin: 0 0 14px;
+}
 .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 16px; }
 .kpi { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.18); border-radius: 8px; padding: 10px 12px; }
 .kpi b { display: block; font-size: 21px; color: #fff; }

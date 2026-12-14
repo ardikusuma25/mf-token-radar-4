@@ -25,13 +25,15 @@ per protocol:
   92 priced non-derivative peers, log10(mcap) on log10(TVL) plus clamped
   7-day change. Slope about 0.42 — value grows slower than TVL. Blind
   miss x3.17, walk-forward x2.22.
-- **Launch odds** (ledger-3): logistic regression (ridge 0.5) on all 525
-  peers outside the derivative categories, undated included (age, log
-  age, log TVL, 7-day change, chain count, category group, interactions,
-  an undated flag, age/size splines, name-shape terms). Blind AUC 0.810 /
-  Brier 0.173, walk-forward AUC 0.739 / Brier 0.192. The 72 undated peers
-  record a token 90.3% of the time; ledger-2 discarded them.
-- **Implied value** = if-launch value x launch odds, with a P25-P75 band
+- **Launch odds** (ledger-4, conditional): logistic regression (ridge
+  0.5) on all 525 peers outside the derivative categories, undated
+  included, for F(age) = P(token recorded by that age). Blind AUC
+  0.810 / Brier 0.173, walk-forward AUC 0.739 / Brier 0.192; the
+  80-100% calibration bin predicted 90.7% and recorded 88.1%. The
+  board prints (F(age+1) - F(age)) / (1 - F(age)) — launch within
+  12 months given none yet — so old tokenless names are discounted.
+  The 72 undated peers record a token 90.3% of the time.
+- **Implied value** = if-launch value x conditional 12-month odds, with a P25-P75 band
   from blind-fold residuals and a bootstrap rank range from 240 refits.
 - **Terms court**: every term had to improve two blind tests (five-fold
   and walk-forward). Age and category in the value model, and shuffled

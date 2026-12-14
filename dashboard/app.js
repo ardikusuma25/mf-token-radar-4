@@ -5,16 +5,19 @@
 //    198 ranked, watchlist 40/40 covered, and the other 560 protocols are
 //    accounted for in the ledger section (416 token already trading, 144
 //    tokenless derivatives set aside with reasons). 198 + 416 + 144 = 758.
-// 2. Implied value = if-launch value x launch odds. If-launch value is a
-//    Huber log-log size curve (scale 2.0 MAD) fitted on the 92 priced
-//    non-derivative peers (log10 mcap on log10 TVL plus clamped 7-day
-//    change; blind miss x3.17, walk-forward x2.22). Launch odds are a
-//    logistic fit on all 525 peers outside the derivative categories,
-//    undated included (age, log age, log TVL, 7-day change, chain count,
-//    category group, interactions, an undated flag, age/size splines and
-//    name-shape terms; blind AUC 0.810 / Brier 0.173, walk-forward
-//    0.739 / 0.192). The 72 undated peers record a token 90.3% of the
-//    time — ledger-2 discarded them and paid for it. Both peer sets are
+// 2. Implied value = if-launch value x conditional 12-month launch odds.
+//    If-launch value is a Huber log-log size curve (scale 2.0 MAD) fitted
+//    on the 92 priced non-derivative peers (log10 mcap on log10 TVL plus
+//    clamped 7-day change; blind miss x3.17, walk-forward x2.22). The
+//    odds fit is logistic on all 525 peers outside the derivative
+//    categories, undated included (age, log age, log TVL, 7-day change,
+//    chain count, category group, interactions, an undated flag,
+//    age/size splines and name-shape terms; blind AUC 0.810 / Brier
+//    0.173, walk-forward 0.739 / 0.192) for F(a) = P(token by age a);
+//    the board prints (F(a+1)-F(a))/(1-F(a)): launch within 12 months
+//    given none yet, so old tokenless names are discounted, not crowned.
+//    The 72 undated peers record a token 90.3% of the time — ledger-2
+//    discarded them and paid for it. Both peer sets are
 //    embedded in data.js and refitInBrowser() below re-fits both models in
 //    your browser and compares coefficients and the board checksum — the
 //    integrity strip in the masthead prints the result, live.
@@ -155,7 +158,8 @@ function verdictBadge(verdict) {
 
 function renderCover() {
   const top = R.rows[0];
-  const topFarm = R.rows.find((r) => r.farm.verdict === 'Farm');
+  const topFarm = [...R.rows].filter((r) => r.farm.verdict === 'Farm')
+    .sort((a, b) => b.farm.netPerHour - a.farm.netPerHour)[0];
   const counts = ['Farm', 'Marginal', 'Skip'].map((v) => R.rows.filter((r) => r.farm.verdict === v).length);
   const f = R.fit;
   const slope = f.valueBeta[1].toFixed(3);
@@ -166,11 +170,15 @@ function renderCover() {
       <div class="answer">
         <div class="kicker">The answer first</div>
         <h2>Farm <span class="pick">${esc(topFarm.name)}</span> next. Hold <span class="pick">${esc(top.name)}</span> as the largest implied launch.</h2>
-        <p>${esc(top.name)} leads on implied value (${money(top.impliedUsd)} = ${money(top.ifLaunchUsd)} if launched x ${pct(top.odds)} odds,
-        rank range ${top.rankLo}-${top.rankHi} over 240 bootstrap refits), but its size dilutes a farmer's share, so its verdict is ${top.farm.verdict}.
-        ${esc(topFarm.name)} is the highest-ranked name whose farm plan pays for its hours: ${money(topFarm.farm.netPerHour)}/hour expected
-        on the default profile, break-even at a ${pct(topFarm.farm.breakEvenDropShare, 1)} drop share. That gap — biggest launch versus
-        best farm — is the whole point of pricing both.</p>
+        <p>${esc(top.name)} leads on implied value (${money(top.impliedUsd)} = ${money(top.ifLaunchUsd)} if launched x ${pct(top.odds)}
+        conditional 12-month odds, rank range ${top.rankLo}-${top.rankHi} over 240 bootstrap refits), but its size dilutes a
+        farmer's share, so its verdict is ${top.farm.verdict}. ${esc(topFarm.name)} (#${topFarm.rank}) is where farming pays
+        first: ${money(topFarm.farm.netPerHour)}/hour expected on the $10,000 profile, break-even at a
+        ${pct(topFarm.farm.breakEvenDropShare, 1)} drop share. That gap — biggest launch versus best farm — is the whole
+        point of pricing both, separately.</p>
+        <div class="receipt">Receipt, #1: TVL ${money(top.tvlUsd)} · 7d ${top.change7d.toFixed(1)}% · ${top.ageYears.toFixed(1)}y tokenless
+        → if launched ${money(top.ifLaunchUsd)} (${top.multiple.toFixed(3)}x TVL) · peer propensity ${pct(top.propensity)}
+        → 12-month odds ${pct(top.odds)} → implied <b>${money(top.impliedUsd)}</b>. Every row below carries the same receipt.</div>
         <div class="kpis">
           <div class="kpi"><b>${R.ledger.ranked}</b><span>pre-token ranked</span></div>
           <div class="kpi"><b>${R.ledger.watchlistCovered}/${R.ledger.watchlistTotal}</b><span>watchlist covered</span></div>
@@ -180,7 +188,7 @@ function renderCover() {
       </div>
       <div class="top-list">
         <table aria-label="Top ten by implied value">
-          <thead><tr><th>#</th><th>Protocol</th><th class="r">TVL</th><th class="r">Odds</th><th class="r">Implied</th><th class="r">Verdict</th></tr></thead>
+          <thead><tr><th>#</th><th>Protocol</th><th class="r">TVL</th><th class="r">12m odds</th><th class="r">Implied</th><th class="r">Verdict</th></tr></thead>
           <tbody>${R.rows.slice(0, 10).map((r) => `
             <tr data-slug="${esc(r.slug)}"><td>${r.rank}</td>
             <td><b>${esc(r.name)}</b>${r.watchlist ? '<span class="badge watch">WATCHLIST</span>' : ''}<br><small>${esc(r.category)}</small></td>
@@ -192,22 +200,24 @@ function renderCover() {
     </div>
     <aside class="evidence" aria-label="Model evidence">
       <h3>Evidence, before the board</h3>
-      <div class="formula">implied = 10<sup>${f.valueBeta[0].toFixed(2)} + ${slope}·log<sub>10</sub>TVL ${f.valueBeta[2] >= 0 ? '+' : '-'} ${Math.abs(f.valueBeta[2]).toFixed(3)}·7d</sup> x launch odds</div>
+      <div class="formula">implied = 10<sup>${f.valueBeta[0].toFixed(2)} + ${slope}·log<sub>10</sub>TVL ${f.valueBeta[2] >= 0 ? '+' : '-'} ${Math.abs(f.valueBeta[2]).toFixed(3)}·7d</sup>
+      x (F(age+1) − F(age)) / (1 − F(age))</div>
       <table>
-        <tr><td>Size curve peers (priced, non-derivative)</td><td><b>${f.pricedCount}</b></td></tr>
-        <tr><td>Implied multiple at $100M TVL</td><td><b>${multipleAt100m}x TVL</b></td></tr>
-        <tr><td>Value miss, five-fold blind</td><td><b>x${f.valueBlindMiss.toFixed(2)}</b></td></tr>
-        <tr><td>Value miss, walk-forward</td><td><b>x${f.valueWalkMiss.toFixed(2)}</b></td></tr>
         <tr><td>Odds peers (outside derivative categories, undated in)</td><td><b>${f.oddsCount}</b></td></tr>
         <tr><td>Odds AUC / Brier, blind</td><td><b>${f.oddsBlindAuc.toFixed(3)} / ${f.oddsBlindBrier.toFixed(3)}</b></td></tr>
         <tr><td>Odds AUC / Brier, walk-forward</td><td><b>${f.oddsWalkAuc.toFixed(3)} / ${f.oddsWalkBrier.toFixed(3)}</b></td></tr>
-        <tr><td>Peer base rate (token recorded)</td><td><b>${pct(f.oddsBaseRate, 1)}</b></td></tr>
+        <tr><td>Calibration, blind 80-100% bin (n=${f.calibration[4].n})</td><td><b>pred ${pct(f.calibration[4].predicted, 1)} · actual ${pct(f.calibration[4].actual, 1)}</b></td></tr>
+        <tr><td>Cohort token rate, 2-3y / 3y+ peers</td><td><b>${pct(f.cohort[3].tokenRate, 1)} / ${pct(f.cohort[4].tokenRate, 1)}</b></td></tr>
         <tr><td>Undated peers recording a token</td><td><b>${pct(f.cohort[f.cohort.length - 1].tokenRate, 1)} of ${f.cohort[f.cohort.length - 1].n}</b></td></tr>
+        <tr><td>Size curve peers (priced, non-derivative)</td><td><b>${f.pricedCount}</b></td></tr>
+        <tr><td>Implied multiple at $100M TVL</td><td><b>${multipleAt100m}x TVL</b></td></tr>
+        <tr><td>Value miss, blind / walk-forward</td><td><b>x${f.valueBlindMiss.toFixed(2)} / x${f.valueWalkMiss.toFixed(2)}</b></td></tr>
         <tr><td>Placebos (shuffled 7d, shuffled age)</td><td><b>both rejected</b></td></tr>
+        <tr><td>Self-checks on this page</td><td><b>re-fit + checksum, masthead</b></td></tr>
       </table>
       <h3>Where farming pays first</h3>
       <table aria-label="Farm shortlist by net per hour">
-        <thead><tr><th>#</th><th>Protocol</th><th class="r">Odds</th><th class="r">Net/hour</th><th class="r">Break-even</th></tr></thead>
+        <thead><tr><th>#</th><th>Protocol</th><th class="r">12m odds</th><th class="r">Net/hour</th><th class="r">Break-even</th></tr></thead>
         <tbody>${[...R.rows].filter((r) => r.farm.verdict === 'Farm')
           .sort((a, b) => b.farm.netPerHour - a.farm.netPerHour).slice(0, 6).map((r) => `
           <tr data-slug="${esc(r.slug)}"><td>${r.rank}</td><td><b>${esc(r.name)}</b><br><small>${esc(r.category)}</small></td>
@@ -358,7 +368,7 @@ function scatterSvg(row) {
  * actually hostage to.
  */
 const ODDS_GROUPS = ['curators', 'allocators', 'lending', 'dexs', 'yield', 'rwa', 'derivatives', 'basis', 'cdp', 'prediction', 'chain'];
-function oddsAt(row, age, tvlUsd) {
+function propensityAt(row, age, tvlUsd) {
   const logTvl = Math.log10(Math.max(tvlUsd, 1));
   const change = Math.max(-50, Math.min(50, row.change7d ?? 0)) / 50;
   const undated = row.ageYears === null ? 1 : 0;
@@ -378,6 +388,12 @@ function oddsAt(row, age, tvlUsd) {
   ];
   return 1 / (1 + Math.exp(-dot(x, R.fit.oddsBeta)));
 }
+/** Conditional 12-month odds at a stated age/TVL, same coefficients. */
+function oddsAt(row, age, tvlUsd) {
+  const now = propensityAt(row, age, tvlUsd);
+  const later = propensityAt(row, age + 1, tvlUsd);
+  return Math.min(0.99, Math.max(0, (later - now) / Math.max(1 - now, 1e-9)));
+}
 function whatIfPanel(row) {
   const age = row.ageYears ?? 1.5;
   const beta = R.fit.valueBeta;
@@ -390,7 +406,7 @@ function whatIfPanel(row) {
     ['TVL halved, same age', oddsAt(row, age, row.tvlUsd / 2), valueAt(row.tvlUsd / 2)],
   ];
   return `<h3>What moves it (same coefficients, stated counterfactuals)</h3>
-  <table class="mini"><thead><tr><th>Case</th><th>Odds</th><th>If launched</th><th>Implied</th></tr></thead>
+  <table class="mini"><thead><tr><th>Case</th><th>12m odds</th><th>If launched</th><th>Implied</th></tr></thead>
   <tbody>${cases.map(([label, odds, value]) => `<tr><td>${label}</td><td>${pct(odds)}</td>
     <td>${money(value)}</td><td><b>${money(value * odds)}</b></td></tr>`).join('')}</tbody></table>
   <p><small>Age moves the odds, size moves both — the slope below 1 means doubling TVL
@@ -414,10 +430,26 @@ function renderDetail(slug) {
   </div>
   <div class="stat-row">
     <div class="stat"><b>${money(row.tvlUsd)}</b><span>TVL · ${esc(row.category)}</span></div>
-    <div class="stat"><b>${pct(row.odds)}</b><span>launch odds · ${row.ageYears === null ? 'undated, flag priced' : `${row.ageYears.toFixed(1)} years tokenless`}</span></div>
+    <div class="stat"><b>${pct(row.odds)}</b><span>12m launch odds · ${row.ageYears === null ? 'undated, flag priced' : `${row.ageYears.toFixed(1)} years tokenless`}</span></div>
     <div class="stat"><b>${money(row.ifLaunchUsd)}</b><span>if launched · ${row.multiple.toFixed(3)}x TVL</span></div>
     <div class="stat"><b>${money(row.impliedUsd)}</b><span>implied · band ${money(row.bandLoUsd)}-${money(row.bandHiUsd)}</span></div>
   </div>
+  <div class="receipt light">Receipt: TVL ${money(row.tvlUsd)} · 7d ${row.change7d === null ? 'not reported' : `${row.change7d.toFixed(1)}%`}
+  · ${row.ageYears === null ? 'undated' : `${row.ageYears.toFixed(1)}y tokenless`} → if launched ${money(row.ifLaunchUsd)}
+  (${row.multiple.toFixed(3)}x TVL) · peer propensity ${pct(row.propensity)} → 12-month odds ${pct(row.odds)}
+  → implied <b>${money(row.impliedUsd)}</b> · farm expected drop ${money(farm.expectedDrop)} − gas ${money(farm.gasUsd)}
+  − carry ${money(farm.carryUsd)} = ${money(farm.netUsd)} over ${farm.hours.toFixed(1)}h.</div>
+    <div class="panel wide">
+      <h3>The farm plan — ${row.steps.length} steps, ${money(totalCost)} of gas, ${totalMinutes} minutes, ${totalTx} transactions</h3>
+      <table class="steps"><thead><tr><th>#</th><th>Step</th><th class="r">Cost</th><th class="r">Minutes</th><th class="r">Tx</th></tr></thead>
+      <tbody>${row.steps.map((s, i) => `<tr><td>${i + 1}</td><td>${esc(s.text)}</td>
+        <td class="r">${s.costUsd < 1 ? `$${s.costUsd.toFixed(2)}` : money(s.costUsd)}</td>
+        <td class="r">${s.minutes}</td><td class="r">${s.tx}</td></tr>`).join('')}
+      <tr><td></td><td><b>Total</b></td><td class="r"><b>${money(totalCost)}</b></td><td class="r"><b>${totalMinutes}</b></td><td class="r"><b>${totalTx}</b></td></tr>
+      </tbody></table>
+      <p><small>Eligibility in this market rewards months of genuine use from one honest wallet; the plan is built
+      that way on purpose. Points are a promise, never a holding, and no step here assumes a launch date.</small></p>
+    </div>
   <div class="detail-grid">
     <div class="panel">
       <h3>Where it sits on the size curve</h3>
@@ -448,17 +480,6 @@ function renderDetail(slug) {
       <p>${row.chains.map(esc).join(' · ') || 'Not listed'}</p>
       ${whatIfPanel(row)}
     </div>
-    <div class="panel wide">
-      <h3>The farm plan — ${row.steps.length} steps, ${money(totalCost)} of gas, ${totalMinutes} minutes, ${totalTx} transactions</h3>
-      <table class="steps"><thead><tr><th>#</th><th>Step</th><th class="r">Cost</th><th class="r">Minutes</th><th class="r">Tx</th></tr></thead>
-      <tbody>${row.steps.map((s, i) => `<tr><td>${i + 1}</td><td>${esc(s.text)}</td>
-        <td class="r">${s.costUsd < 1 ? `$${s.costUsd.toFixed(2)}` : money(s.costUsd)}</td>
-        <td class="r">${s.minutes}</td><td class="r">${s.tx}</td></tr>`).join('')}
-      <tr><td></td><td><b>Total</b></td><td class="r"><b>${money(totalCost)}</b></td><td class="r"><b>${totalMinutes}</b></td><td class="r"><b>${totalTx}</b></td></tr>
-      </tbody></table>
-      <p><small>Eligibility in this market rewards months of genuine use from one honest wallet; the plan is built
-      that way on purpose. Points are a promise, never a holding, and no step here assumes a launch date.</small></p>
-    </div>
   </div>`;
   $('pinCompare').addEventListener('click', () => toggleCompare(row.slug));
 }
@@ -488,7 +509,7 @@ function renderCompare() {
     ${line('Category', (r) => esc(r.category))}
     ${line('TVL', (r) => money(r.tvlUsd))}
     ${line('Age tokenless', (r) => (r.ageYears === null ? 'undated' : `${r.ageYears.toFixed(1)} years`))}
-    ${line('Launch odds', (r) => pct(r.odds))}
+    ${line('12m launch odds', (r) => pct(r.odds))}
     ${line('If launched', (r) => `${money(r.ifLaunchUsd)} (${r.multiple.toFixed(3)}x TVL)`)}
     ${line('Implied value', (r) => `<b>${money(r.impliedUsd)}</b> (range ${r.rankLo}-${r.rankHi})`)}
     ${line('Farm verdict', (r) => `${verdictBadge(repriceFarm(r).verdict)} ${money(repriceFarm(r).netPerHour)}/hour`)}
@@ -575,7 +596,10 @@ function renderMethod() {
       Base rate ${pct(f.oddsBaseRate, 1)}. Age enters through the odds, where the peer record supports it,
       not through the value curve, where the court rejected it. Ledger-2 learned from 453 dated peers
       only and scored blind AUC 0.786; the 72 undated peers it discarded record a token 90.3% of the
-      time, and restoring them is most of ledger-3's gain.</p>
+      time, and restoring them is most of the gain. <b>Ledger-4 conditions the odds:</b> the fit gives
+      F(age) = P(token by that age); the board prints (F(age+1) − F(age)) / (1 − F(age)), the chance of
+      launching within 12 months given none yet. Conditional odds peak at 2-3 years tokenless and fall
+      after — an old tokenless protocol is evidence against a launch, not for one.</p>
       <h3>Odds calibration (blind predictions)</h3>
       <table class="mini"><thead><tr><th>Predicted bin</th><th>Peers</th><th>Mean predicted</th><th>Actually recorded</th></tr></thead>
       <tbody>${f.calibration.map((c) => `<tr><td>${esc(c.bin)}</td><td>${c.n}</td><td>${pct(c.predicted, 1)}</td><td>${pct(c.actual, 1)}</td></tr>`).join('')}</tbody></table>
@@ -600,8 +624,9 @@ function renderMethod() {
       it improves the model it joins; placebos — shuffled 7-day change, shuffled age — are the control
       group and both failed, as they should.</small></p>
       <h3>Limitations, stated plainly</h3>
-      <p>Odds are P(token recorded by now) read off peers, not a promise about next year; a protocol can
-      be likely and still never launch. The snapshot is one frozen day (${esc(R.asOf)}), so 7-day change is
+      <p>Odds are a conditional 12-month launch chance read off peers, not a promise; a protocol can
+      be likely and still never launch, and the transform assumes the peer age curve is a launch clock.
+      The snapshot is one frozen day (${esc(R.asOf)}), so 7-day change is
       a weather report, not a climate. Farm economics assume a pro-rata drop against the active-farmer
       quarter of TVL — real allocations use points, caps and discretion this page cannot see, which is
       why break-even shares are printed next to every verdict. Undated protocols carry the undated

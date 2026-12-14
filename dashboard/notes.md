@@ -1,4 +1,4 @@
-# Tokenless Ledger (ledger-3) — reading notes
+# Tokenless Ledger (ledger-4) — reading notes
 
 Part of the dashboard source on purpose: the page renders the board, these
 notes state what it claims and where the claims are weak. If screenshots
@@ -33,48 +33,52 @@ never saw: x3.17 five-fold blind, x2.22 walk-forward. Age, chain count,
 category, splines, kNN peer medians and shuffled placebos were all tried
 and all lost one of the two blind tests; the terms court prints them.
 
-## Launch odds (ledger-3)
+## Launch odds, conditional (ledger-4)
 
 Logistic regression, ridge 0.5, on all **525 peers** outside the
-derivative categories — undated peers included — for P(token recorded by
-now): age, log age, log TVL, 7-day change, chains, category group,
-interactions, an undated flag, age/size splines, name-shape terms.
-Blind AUC **0.810** / Brier **0.173**; walk-forward **0.739** / **0.192**.
-Ledger-2 learned from 453 dated peers only (0.786 / 0.188, 0.705 /
-0.204): it discarded the 72 undated peers, who record a token **90.3%**
-of the time — old protocols DefiLlama never dated. Restoring them, with
-splines and name shape, is most of ledger-3's gain, and the court shows
-the ledger-2 terms on the same peers for comparison. Calibration on
-blind predictions is printed in the method section: the 80-100% bin
-(n=176) predicted 90.7% and recorded 88.1%. Odds are a peer propensity,
-not a dated promise; a high-odds protocol can still never launch.
+derivative categories — undated included — for F(age) = P(token
+recorded by that age): age, log age, log TVL, 7-day change, chains,
+category group, interactions, an undated flag, age/size splines,
+name-shape terms. Blind AUC **0.810** / Brier **0.173**;
+walk-forward **0.739** / **0.192**. Calibration on blind
+predictions: the 80-100% bin (n=176) predicted 90.7% and recorded
+88.1%; cohort token rates rise 27% (0-6mo) to 64% (2-3y) to 88%
+(3y+), and undated peers record a token 90.3% of the time.
+
+The board does not print F(age). It prints the conditional
+12-month odds (F(age+1) − F(age)) / (1 − F(age)): the chance of
+launching within a year given none yet. Ledger-3 printed F itself,
+so old tokenless names showed 92-97% odds for an event that had
+already not happened. Conditional odds peak at 2-3 years tokenless
+and fall after; every detail view shows both numbers as a receipt.
 
 ## The top of the board
 
-| # | Protocol | TVL | Odds | Implied | Verdict |
-|---|----------|-----|------|---------|---------|
-| 1 | Veda | $1,563M | 56% | $23.2M | Skip |
-| 2 | Defi Saver Asset Management | $276M | 97% | $21.7M | Skip |
-| 3 | Steakhouse Financial | $2,754M | 43% | $20.8M | Skip |
-| 4 | Sentora Curator | $2,758M | 37% | $17.2M | Skip |
-| 5 | Lightning Network | $218M | 92% | $16.8M | Skip |
-| 6 | Polymarket International | $320M | 83% | $16.1M | Skip |
-| 7 | b14g | $174M | 75% | $15.4M | Skip |
-| 8 | BitFi Basis | $215M | 82% | $15.0M | Skip |
-| 9 | Bittensor dTAO | $376M | 67% | $14.8M | Skip |
-| 10 | USDD | $1,056M | 44% | $14.4M | Skip |
+| # | Protocol | TVL | 12m odds | Implied | Verdict |
+|---|----------|-----|----------|---------|---------|
+| 1 | Veda | $1,563M | 46% | $18.8M | Skip |
+| 2 | Defi Saver Asset Management | $276M | 83% | $18.7M | Skip |
+| 3 | Lightning Network | $218M | 83% | $15.1M | Skip |
+| 4 | Steakhouse Financial | $2,754M | 29% | $14.0M | Skip |
+| 5 | b14g | $174M | 62% | $12.7M | Skip |
+| 6 | USDD | $1,056M | 38% | $12.5M | Skip |
+| 7 | BitFi Basis | $215M | 59% | $10.7M | Skip |
+| 8 | Symbiotic | $254M | 52% | $10.4M | Skip |
+| 9 | CIAN Yield Layer | $280M | 59% | $10.2M | Skip |
+| 10 | Plume Vaults | $212M | 59% | $9.8M | Skip |
 
-Every top-ten verdict is Skip at the default profile ($10,000 capital,
-5% drop share, six months): the largest launches dilute a $10,000
-farmer to a rounding error. The sliders re-price all 198 verdicts live.
+Every top-ten verdict is Skip at the default profile ($10,000
+capital, 5% drop share, six months): the largest launches dilute a
+$10,000 farmer to a rounding error. The sliders re-price all 198
+verdicts live.
 
 ## Where farming pays
 
-14 Farm, 43 Marginal, 141 Skip. Best net per hour: Nucleus $77
-(break-even 1.0% drop share), Katana DEX $73, SyncSwap $67, MetalX Swap
-$55, FstSwap $45, Anemoy Capital $44 — the highest-ranked Farm name
-(#12) and the detail view the page opens on. Mid-sized, older, high-odds
-protocols where a farmer's capital is still a visible slice of TVL.
+7 Farm, 34 Marginal, 157 Skip. Best net per hour: Nucleus $75
+(#55, break-even 1.0% drop share), Kava Mint $44, Abstract $40,
+Set Protocol $37, Vesu $31, Anemoy Capital $31 (#14), BTCFi CDP
+$29. Mid-sized, older, high-odds protocols where a farmer's capital
+is still a visible slice of TVL.
 
 ## Farm plans and economics
 
@@ -107,8 +111,8 @@ promise, never a holding; no step assumes a launch date.
 
 ## Limitations
 
-Odds are P(token recorded by now) read off peers, not a promise about
-next year. The snapshot is one frozen day (2026-11-14); 7-day change is
+Odds are a conditional 12-month launch chance read off peers, not a
+promise; the transform assumes the peer age curve is a launch clock. The snapshot is one frozen day (2026-11-14); 7-day change is
 weather, not climate. Farm economics assume a pro-rata drop; real
 allocations use points, caps and discretion this page cannot see, which
 is why break-even shares sit next to every verdict.

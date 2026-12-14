@@ -35,7 +35,10 @@
 //                    than ledger-2's 453 dated peers (0.786 / 0.188 and
 //                    0.705 / 0.204), because the 72 undated peers ledger-2
 //                    discarded record tokens 90.3% of the time.
-//   implied value    if-launch value x launch odds. Rank is by implied.
+//   implied value    if-launch value x conditional 12-month launch odds
+//                    (ledger-4: (F(a+1)-F(a))/(1-F(a)) from the same fit,
+//                    so odds answer "launch within a year, given none
+//                    yet" and fall for old tokenless names). Rank by implied.
 //
 // Every term had to earn its place in the terms court below: two blind tests
 // (five-fold by slug hash; walk-forward, train on earlier listings, test on
@@ -64,7 +67,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_NAME = 'ledger-3';
+export const MODEL_NAME = 'ledger-4';
 
 /** Categories whose tokenless rows are derivatives of something that trades. */
 const DERIVATIVE_CATEGORIES = new Set([
@@ -311,7 +314,7 @@ export function valueFeatures(p: SnapshotProtocol): number[] {
  * board alike, so the flag — not an invented age — does the work.
  */
 export function oddsFeatures(p: SnapshotProtocol, asOf: string, ageOverride?: number): number[] {
-  const undated = p.listed_at === null && ageOverride === undefined ? 1 : 0;
+  const undated = p.listed_at === null ? 1 : 0;
   const age = ageOverride ?? ageYears(asOf, p.listed_at) ?? 1.5;
   const group = categoryGroup(p);
   const logTvl = Math.log10(Math.max(p.tvl_usd, 1));
@@ -527,9 +530,33 @@ export function ifLaunchValue(p: SnapshotProtocol, fit: ModelFit): number {
   return 10 ** dot(valueFeatures(p), fit.valueBeta);
 }
 
-/** Launch odds from the peer record; undated rows carry the undated flag. */
-export function launchOdds(p: SnapshotProtocol, snapshot: Snapshot, fit: ModelFit): number {
+/**
+ * Launch odds, conditional on no token yet (ledger-4). The logistic fit
+ * estimates F(a) = P(token recorded by age a) from the peer record; the
+ * board prices the question a farmer actually asks — P(launch within the
+ * next 12 months | none so far) = (F(a+1) - F(a)) / (1 - F(a)) — reading
+ * the same coefficients one tokenless year forward. Ledger-3 printed F(a)
+ * itself, so old tokenless names showed 92-97% "odds" for an event that
+ * had already not happened. The cohort table validates the transform:
+ * predicted F by age band tracks the recorded token rate band by band
+ * (0-6mo 30% vs 27% actual, 2-3y 64% vs 64%, 4y+ 90% vs 90%), and the
+ * conditional odds peak at 2-3 years tokenless, then fall.
+ */
+export function peerPropensity(p: SnapshotProtocol, snapshot: Snapshot, fit: ModelFit): number {
   return sigmoid(dot(oddsFeatures(p, snapshot.as_of), fit.oddsBeta));
+}
+
+export function conditionalOdds(
+  p: SnapshotProtocol, snapshot: Snapshot, beta: number[],
+): number {
+  const age = ageYears(snapshot.as_of, p.listed_at) ?? 1.5;
+  const now = sigmoid(dot(oddsFeatures(p, snapshot.as_of, age), beta));
+  const later = sigmoid(dot(oddsFeatures(p, snapshot.as_of, age + 1), beta));
+  return Math.min(0.99, Math.max(0, (later - now) / Math.max(1 - now, 1e-9)));
+}
+
+export function launchOdds(p: SnapshotProtocol, snapshot: Snapshot, fit: ModelFit): number {
+  return conditionalOdds(p, snapshot, fit.oddsBeta);
 }
 
 // ---------------------------------------------------------------- farm plans
@@ -638,7 +665,9 @@ export function farmPlan(p: SnapshotProtocol): FarmStep[] {
   const gas = gasPerTx(chain);
   const group = categoryGroup(p);
   const [core, second] = CORE_ACTIONS[group] ?? CORE_ACTIONS.other!;
-  const capital = Math.min(25_000, Math.max(1_000, Math.round(p.tvl_usd / 20_000 / 500) * 500));
+  // The plan is written for the same $10,000 profile that prices the
+  // verdict, so the steps a reader follows are the economics they see.
+  const capital = FARM_PROFILE.capitalUsd;
   const money = (v: number) => `$${v.toLocaleString('en-US')}`;
   const step = (text: string, tx: number, minutes: number, extraUsd = 0): FarmStep => ({
     text, tx, minutes, costUsd: Math.round((tx * gas + extraUsd) * 100) / 100,
@@ -711,6 +740,7 @@ export interface RadarRow {
   change7d: number | null;
   ageYears: number | null;
   odds: number;
+  propensity: number;
   ifLaunchUsd: number;
   impliedUsd: number;
   bandLoUsd: number;
@@ -764,7 +794,6 @@ function bootstrapRanks(snapshot: Snapshot, board: SnapshotProtocol[], fit: Mode
   const oddsX = odds.map((p) => oddsFeatures(p, snapshot.as_of));
   const oddsY = odds.map((p) => (hasToken(p) ? 1 : 0));
   const boardValueX = board.map(valueFeatures);
-  const boardOddsX = board.map((p) => oddsFeatures(p, snapshot.as_of));
   const ranks = new Map<string, number[]>(board.map((p) => [p.slug, []]));
   const random = seededRandom(20261114);
   const resample = (n: number) => Array.from({ length: n }, () => Math.floor(random() * n));
@@ -775,7 +804,7 @@ function bootstrapRanks(snapshot: Snapshot, board: SnapshotProtocol[], fit: Mode
     const oddsBeta = logitFit(oi.map((i) => oddsX[i]!), oi.map((i) => oddsY[i]!));
     const scored = board.map((p, i) => ({
       slug: p.slug,
-      value: 10 ** dot(boardValueX[i]!, valueBeta) * sigmoid(dot(boardOddsX[i]!, oddsBeta)),
+      value: 10 ** dot(boardValueX[i]!, valueBeta) * conditionalOdds(p, snapshot, oddsBeta),
     })).sort((a, b) => b.value - a.value);
     scored.forEach((row, i) => ranks.get(row.slug)!.push(i + 1));
   }
@@ -809,7 +838,8 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       rank: 0, rankLo: rankRanges.get(p.slug)![0], rankHi: rankRanges.get(p.slug)![1],
       tvlUsd: p.tvl_usd, change7d: p.change_7d,
       ageYears: ageYears(snapshot.as_of, p.listed_at),
-      odds, ifLaunchUsd, impliedUsd: ifLaunchUsd * odds,
+      odds, propensity: peerPropensity(p, snapshot, fit),
+      ifLaunchUsd, impliedUsd: ifLaunchUsd * odds,
       bandLoUsd: ifLaunchUsd * 10 ** fit.valueBand.p25 * odds,
       bandHiUsd: ifLaunchUsd * 10 ** fit.valueBand.p75 * odds,
       multiple: ifLaunchUsd / p.tvl_usd,
